@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meeting → Board</title>
+<style>
+:root{--bg:#eef2f0;--panel:#fff;--ink:#14231f;--mute:#5b6b66;--line:#d5dedb;--blurple:#5865f2;--amber:#b7791f;--red:#c0392b;--green:#2f855a}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1715;--panel:#17221f;--ink:#e6efec;--mute:#93a39e;--line:#2a3a36;--blurple:#8b95ff;--amber:#e0a526;--red:#ef7b6e;--green:#5fc08b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:20px clamp(16px,4vw,40px);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(1.3rem,3vw,1.9rem);letter-spacing:-.02em}
+header p{margin:0;color:var(--mute)}
+main{display:grid;gap:20px;padding:clamp(16px,4vw,40px);grid-template-columns:minmax(0,380px) minmax(0,1fr)}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+h2{margin:0 0 12px;font-size:1.05rem}
+textarea{width:100%;min-height:220px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit;font:inherit}
+button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:10px 16px;background:var(--blurple);color:#fff;font-weight:600}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);padding:6px 10px;font-weight:500;font-size:.85rem}
+button:disabled{opacity:.6;cursor:wait}
+:focus-visible{outline:3px solid var(--blurple);outline-offset:2px}
+.row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap;align-items:center}
+.msg{color:var(--mute);font-size:.9rem}.msg.err{color:var(--red)}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+@media(max-width:640px){.cols{grid-template-columns:1fr}}
+.col h3{margin:0 0 8px;font-size:.95rem;color:var(--mute);font-weight:600}
+.card{border:1px solid var(--line);border-left:4px solid var(--blurple);border-radius:8px;padding:10px;margin-bottom:10px;background:var(--bg)}
+.card.high{border-left-color:var(--red)}.card.low{border-left-color:var(--green)}
+.card b{display:block;overflow-wrap:anywhere}
+.meta{font-size:.85rem;color:var(--mute);margin:4px 0 8px}
+.late{color:var(--amber);font-weight:600}
+.empty{color:var(--mute);font-size:.9rem;padding:6px 0}
+#report{grid-column:1/-1}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px;font:inherit;margin:12px 0 0}
+</style></head><body>
+<header><h1>Meeting notes → Kanban board</h1><p>Paste notes. Tasks, owners and deadlines land on the board.</p></header>
+<main>
+<section><h2>Meeting notes</h2>
+<textarea id="notes" placeholder="Paste meeting notes or a transcript here…"></textarea>
+<div class="row"><button id="go">Extract tasks</button><span id="status" class="msg" role="status"></span></div></section>
+<section><h2>Board</h2><div class="cols" id="cols"></div></section>
+<section id="report"><h2>Weekly status report</h2>
+<div class="row" style="margin-top:0"><button id="rep">Draft email</button><button class="ghost" id="copy" hidden>Copy</button><span id="rs" class="msg" role="status"></span></div>
+<pre id="out" hidden></pre></section>
+</main>
+<script>
+const COLS=[["todo","To do"],["doing","In progress"],["done","Done"]];
+const $=id=>document.getElementById(id);
+const api=async(u,o)=>{const r=await fetch(u,o&&{method:o.m,headers:{"Content-Type":"application/json"},body:JSON.stringify(o.b)});const j=await r.json();if(!r.ok)throw new Error(j.error||"Request failed");return j};
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+async function load(){try{render(await api("/api/tasks"))}catch(e){$("status").textContent=e.message;$("status").className="msg err"}}
+function render(cards){const box=$("cols");box.replaceChildren();const today=new Date().toISOString().slice(0,10);
+ COLS.forEach(([k,label],i)=>{const col=el("div","col");col.append(el("h3","",label));
+  const list=cards.filter(c=>c.column===k);if(!list.length)col.append(el("div","empty","Nothing here yet."));
+  list.forEach(c=>{const d=el("div","card "+(c.priority||""));d.append(el("b","",c.title));
+   const m=el("div","meta",c.owner+" · ");const dl=el("span",c.deadline&&c.deadline<today&&k!=="done"?"late":"",c.deadline?"due "+c.deadline:"no deadline");m.append(dl);d.append(m);
+   const mv=el("div","");[-1,1].forEach(s=>{const n=COLS[i+s];if(!n)return;const b=el("button","ghost",s<0?"← "+n[1]:n[1]+" →");b.onclick=async()=>{await api("/api/tasks/"+c.id,{m:"PATCH",b:{column:n[0]}});load()};mv.append(b," ")});d.append(mv);col.append(d)});
+  box.append(col)})}
+$("go").onclick=async()=>{const b=$("go"),s=$("status");b.disabled=true;s.className="msg";s.textContent="Reading notes…";
+ try{const r=await api("/api/extract",{m:"POST",b:{notes:$("notes").value}});s.textContent=r.created.length+" task(s) added.";await load()}catch(e){s.textContent=e.message;s.className="msg err"}b.disabled=false};
+$("rep").onclick=async()=>{const b=$("rep"),s=$("rs");b.disabled=true;s.className="msg";s.textContent="Drafting…";
+ try{const r=await api("/api/report",{m:"POST",b:{}});$("out").textContent="Subject: "+r.subject+"\n\n"+r.body;$("out").hidden=false;$("copy").hidden=false;s.textContent=""}catch(e){s.textContent=e.message;s.className="msg err"}b.disabled=false};
+$("copy").onclick=()=>{navigator.clipboard.writeText($("out").textContent);$("copy").textContent="Copied"};
+load();
+</script></body></html>
